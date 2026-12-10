@@ -582,6 +582,30 @@ body { overscroll-behavior-x: none; }
   .cam-acts .btn:not(.cam-btn) { justify-content: center; font-size: 14px; }
   .cam .linkbtn { border: 0; background: none; padding: 4px 0; font-size: 13px; color: var(--ai); text-decoration: underline; justify-self: start; }
 }
+/* カメラ画面（アプリの中で撮る）：名刺の形の枠を重ねる。枠の外は暗くする */
+.camv { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; color: #fff; }
+.camv[hidden] { display: none; }
+.camv-stage { position: relative; flex: 1; overflow: hidden; }
+.camv-stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+.camv-frame { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border: 2px solid rgba(255,255,255,.85); border-radius: 10px; box-shadow: 0 0 0 200vmax rgba(0,0,0,.5); pointer-events: none; }
+.camv-frame i { position: absolute; width: 28px; height: 28px; border: 0 solid var(--brand); }
+.camv-frame .tl { left: -4px; top: -4px; border-left-width: 5px; border-top-width: 5px; border-top-left-radius: 10px; }
+.camv-frame .tr { right: -4px; top: -4px; border-right-width: 5px; border-top-width: 5px; border-top-right-radius: 10px; }
+.camv-frame .bl { left: -4px; bottom: -4px; border-left-width: 5px; border-bottom-width: 5px; border-bottom-left-radius: 10px; }
+.camv-frame .br { right: -4px; bottom: -4px; border-right-width: 5px; border-bottom-width: 5px; border-bottom-right-radius: 10px; }
+.camv-top { position: absolute; left: 0; right: 0; top: 0; padding: calc(14px + env(safe-area-inset-top, 0px)) 16px 10px; text-align: center; display: grid; gap: 4px; justify-items: center; }
+.camv-top p { margin: 0; font-size: 17px; font-weight: 700; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+.camv-top small { font-size: 13px; opacity: .85; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+.camv-top button { border: 0; background: none; color: #fff; font: inherit; font-size: 13px; text-decoration: underline; padding: 4px 8px; opacity: .9; }
+.camv-wait { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; opacity: .8; }
+.camv-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 16px 18px calc(18px + env(safe-area-inset-bottom, 0px)); background: #000; }
+.camv-side { border: 1px solid rgba(255,255,255,.5); background: rgba(255,255,255,.08); color: #fff; font: inherit; font-size: 15px; font-weight: 700; border-radius: 999px; padding: 10px 14px; justify-self: start; }
+.camv-side + .camv-shutter + .camv-side { justify-self: end; }
+.camv-shutter { width: 74px; height: 74px; border-radius: 50%; border: 5px solid #fff; background: var(--brand); box-shadow: inset 0 0 0 4px #000; padding: 0; }
+.camv-shutter:disabled { background: #555; }
+.camv-shutter:active:not(:disabled) { transform: scale(.94); }
+.camv.flash .camv-stage::after { content: ""; position: absolute; inset: 0; background: #fff; animation: camflash .25s ease-out forwards; }
+@keyframes camflash { from { opacity: .85; } to { opacity: 0; } }
 /* ---- Dropbox 版：接続・同期の表示、設定の保存先・自動読み取り ---- */
 .syncst { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
 .syncst::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #2b8a3e; flex: none; }
@@ -748,7 +772,7 @@ body { overscroll-behavior-x: none; }
           <button class="btn primary cam-btn" type="button" id="camFrontBtn">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>カメラで表を撮影
           </button>
-          <p>表を撮ったら、続けて裏も撮れます。撮り終わると自動で読み取ります。<br>名刺のまわりに机が少し見えるように撮ると、傾きの補正がきれいに入ります。</p>
+          <p>名刺の形の枠が出るので、枠に合わせて撮ります。表を撮ったら、続けて裏も撮れます。撮り終わると自動で読み取ります。</p>
         </div>
         <div class="cam-step" id="camNext" hidden>
           <div class="cam-shot"><img id="camThumb" alt="撮影した表面"><span>表 ✓</span></div>
@@ -920,6 +944,23 @@ body { overscroll-behavior-x: none; }
 <div class="lightbox" id="lightbox" hidden role="dialog" aria-label="名刺の画像"><img id="lightImg" alt=""><span>クリックで閉じる</span></div>
 
 <div class="toast" id="toast" hidden></div>
+<div class="camv" id="camView" hidden role="dialog" aria-label="名刺の撮影">
+  <div class="camv-stage" id="camStage">
+    <video id="camVideo" playsinline muted autoplay></video>
+    <div class="camv-wait" id="camWait">カメラを起動しています…</div>
+    <div class="camv-frame" id="camFrame"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+    <div class="camv-top">
+      <p id="camMsg">名刺の表を枠に合わせてください</p>
+      <small>枠いっぱいに合わせると、文字がよく読めます</small>
+      <button type="button" id="camNative">スマホのカメラアプリで撮る</button>
+    </div>
+  </div>
+  <div class="camv-bar">
+    <button type="button" class="camv-side" id="camCancel">やめる</button>
+    <button type="button" class="camv-shutter" id="camShutter" aria-label="撮影する" disabled></button>
+    <button type="button" class="camv-side" id="camOrient">縦の名刺</button>
+  </div>
+</div>
 
 <script src="runtime.js"></script>
 <script>
@@ -2640,14 +2681,76 @@ body { overscroll-behavior-x: none; }
     if (camThumbUrl) { URL.revokeObjectURL(camThumbUrl); camThumbUrl = ""; }
     $("camStart").hidden = false; $("camNext").hidden = true; $("camThumb").removeAttribute("src");
   }
-  function camShoot(side) { camSide = side; $("camFile").click(); }
+  // アプリの中のカメラ（名刺の形の枠を重ねる）。使えない端末・許可されない時は、スマホのカメラアプリで撮る
+  let camStream = null, camNativeOnly = false;
+  let camPortrait = localStorage.getItem("meishi_cam_portrait") === "1";
+  const CARD_RATIO = 91 / 55;   // 名刺（91×55mm）
+  function camLayout() {
+    const st = $("camStage"), fr = $("camFrame");
+    const sw = st.clientWidth, sh = st.clientHeight;
+    if (!sw || !sh) return;
+    let w, h;
+    if (camPortrait) { h = Math.min(sh * 0.74, sw * 0.8 * CARD_RATIO); w = h / CARD_RATIO; }
+    else { w = Math.min(sw * 0.88, sh * 0.62 * CARD_RATIO); h = w / CARD_RATIO; }
+    fr.style.width = Math.round(w) + "px"; fr.style.height = Math.round(h) + "px";
+    $("camOrient").textContent = camPortrait ? "横の名刺" : "縦の名刺";
+  }
+  async function camShoot(side) {
+    camSide = side;
+    if (camNativeOnly || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { $("camFile").click(); return; }
+    $("camMsg").textContent = side === "front" ? "名刺の表を枠に合わせてください" : "名刺の裏を枠に合わせてください";
+    $("camShutter").disabled = true; $("camWait").hidden = false;
+    $("camView").hidden = false; camLayout();
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1440 } } });
+      if ($("camView").hidden) { camStop(); return; }   // 起動中に「やめる」が押された
+      const v = $("camVideo"); v.srcObject = camStream;
+      await v.play();
+      $("camWait").hidden = true; $("camShutter").disabled = false;
+    } catch (e) {
+      camClose();
+      camNativeOnly = true;   // この画面を開いている間は、次からカメラアプリで撮る
+      toast(e && e.name === "NotAllowedError"
+        ? "カメラの使用が許可されていません。もう一度押すと、スマホのカメラアプリで撮れます"
+        : "カメラを起動できませんでした。もう一度押すと、スマホのカメラアプリで撮れます");
+    }
+  }
+  function camStop() { if (camStream) camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  function camClose() { camStop(); const v = $("camVideo"); v.pause(); v.srcObject = null; $("camView").hidden = true; $("camView").classList.remove("flash"); }
+  // 枠と、そのまわりを少し（傾き補正で名刺の角を見つけられるように）切り取る
+  async function camCapture() {
+    const v = $("camVideo"), vw = v.videoWidth, vh = v.videoHeight;
+    if (!vw || !vh) return;
+    $("camShutter").disabled = true;
+    const st = $("camStage").getBoundingClientRect(), fr = $("camFrame").getBoundingClientRect();
+    const k = Math.max(st.width / vw, st.height / vh);   // 映像は object-fit: cover で表示している
+    const ox = (st.width - vw * k) / 2, oy = (st.height - vh * k) / 2;
+    const m = Math.max(fr.width, fr.height) * 0.08;
+    const x0 = Math.max(0, (fr.left - st.left - m - ox) / k), y0 = Math.max(0, (fr.top - st.top - m - oy) / k);
+    const x1 = Math.min(vw, (fr.right - st.left + m - ox) / k), y1 = Math.min(vh, (fr.bottom - st.top + m - oy) / k);
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(x1 - x0); cv.height = Math.round(y1 - y0);
+    cv.getContext("2d").drawImage(v, x0, y0, x1 - x0, y1 - y0, 0, 0, cv.width, cv.height);
+    $("camView").classList.add("flash");
+    const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.92));
+    setTimeout(camClose, 180);
+    if (blob) camGot(blob); else toast("撮影できませんでした。もう一度お試しください");
+  }
+  $("camShutter").onclick = camCapture;
+  $("camCancel").onclick = camClose;
+  $("camNative").onclick = () => { camClose(); $("camFile").click(); };
+  $("camOrient").onclick = () => { camPortrait = !camPortrait; localStorage.setItem("meishi_cam_portrait", camPortrait ? "1" : "0"); camLayout(); };
+  window.addEventListener("resize", () => { if (!$("camView").hidden) camLayout(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && camStream) camClose(); });
   $("camFrontBtn").onclick = () => camShoot("front");
   $("camRetakeBtn").onclick = () => camShoot("front");
   $("camBackBtn").onclick = () => camShoot("back");
   $("camSkipBtn").onclick = () => { const f = camFront; camReset(); if (f) readPhoto([f]); };
-  $("camFile").onchange = async (e) => {
+  $("camFile").onchange = (e) => {
     const f = e.target.files[0]; e.target.value = "";
-    if (!f) return;
+    if (f) camGot(f);
+  };
+  async function camGot(f) {
     const img = await shrink(f);
     if (camSide === "front") {
       camFront = img;
@@ -2659,7 +2762,7 @@ body { overscroll-behavior-x: none; }
       const front = camFront; camReset();
       readPhoto(front ? [front, img] : [img]);
     }
-  };
+  }
   $("photoBtn").onclick = () => $("photo").click();
   $("photo").onchange = (e) => { const fs = [...e.target.files]; e.target.value = ""; readPhoto(fs); };
   const scan = $("scan");
