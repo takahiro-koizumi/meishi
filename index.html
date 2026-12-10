@@ -939,6 +939,11 @@ body { overscroll-behavior-x: none; }
       <p class="set-note" style="margin-top:10px">キーは Anthropic のコンソール（console.anthropic.com）の「API Keys」で作ります。会社の Dropbox（名刺台帳 ＞ 設定）に置き、この名刺台帳を使う人みんなで共有します。料金は読み取り1回でおよそ数円〜10円です。使いすぎを防ぐため、コンソールで月の上限額を決めておいてください。</p>
     </section>
     <section class="set-sec">
+      <h3>業種が未設定の名刺</h3>
+      <p class="set-note" id="fillIndNote"></p>
+      <div class="set-btns"><button class="btn primary" type="button" id="fillIndBtn" hidden>同じ会社の業種を入れる</button></div>
+    </section>
+    <section class="set-sec">
       <h3>追加された業種</h3>
       <p class="set-note">名刺の登録・編集で「追加」や「業種を推定」によって加わった業種です。削除すると、その業種を選んでいる名刺からも外れます。最初から用意されている業種は削除できません。</p>
       <ul class="set-list" id="setInds"></ul>
@@ -1005,6 +1010,22 @@ body { overscroll-behavior-x: none; }
   const QUICK_TAGS = ["元請","下請","孫請","施主","設計","測量","役所","警察","消防","警備","運搬","リース","資材","近隣"];
   // 名刺の業種（以前の1つだけの形式 industry にも対応）
   const indsOf = (c) => Array.isArray(c.industries) ? c.industries : (c.industry ? [c.industry] : []);
+  // 会社名の比べ方：全角半角・大文字小文字・空白・「株式会社」「(株)」「㈱」などの違いは同じとみなす
+  const LEGAL_RE = /株式会社|有限会社|合同会社|合資会社|合名会社|\(株\)|\(有\)|\(同\)/g;
+  const companyKey = (name) => String(name || "").normalize("NFKC").toLowerCase().replace(LEGAL_RE, "").replace(/[\s・･.,、。]/g, "");
+  // 同じ会社の登録済みの名刺の業種（多くの名刺で使われている順）。exceptId の名刺は数えない
+  function sameCompanyInds(company, exceptId) {
+    const k = companyKey(company);
+    if (!k) return { list: [], n: 0 };
+    const counts = new Map(); let n = 0;
+    for (const c of cards) {
+      if (c.id === exceptId || companyKey(c.company) !== k) continue;
+      const inds = indsOf(c);
+      if (!inds.length) continue;
+      n++; inds.forEach(v => counts.set(v, (counts.get(v) || 0) + 1));
+    }
+    return { list: [...counts.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]), n };
+  }
   const customIndustries = () => [...new Set(cards.flatMap(indsOf).filter(v => v && !INDUSTRIES.includes(v)))].sort((a, b) => a.localeCompare(b, "ja"));
   // 全社の使用回数（その業種が付いている名刺の枚数）
   function industryCounts() {
@@ -1250,9 +1271,15 @@ body { overscroll-behavior-x: none; }
     const vs = (Array.isArray(list) ? list : [list]).map(v => String(v || "").trim().slice(0, 30)).filter(Boolean).slice(0, 5);
     if (!vs.length) return false;
     vs.forEach(v => selInds.add(v)); renderIndChips();
-    const added = vs.filter(v => !INDUSTRIES.includes(v));
+    const known = new Set(INDUSTRIES.concat(customIndustries()));   // 用意された業種と、ほかの名刺ですでに使われている業種
+    const added = vs.filter(v => !known.has(v));
     indHint(`${note}：${vs.join("、")}` + (added.length ? `（「${added.join("」「")}」は一覧にないため新しく追加）` : ""));
     return true;
+  }
+  function applySameCompany() {
+    if (selInds.size) return false;
+    const sc = sameCompanyInds($("company").value, editingId);
+    return sc.list.length ? applyIndustries(sc.list, `同じ会社の登録済みの名刺（${sc.n}枚）と同じ業種にしました`) : false;
   }
   const industryRule = () => "業種は、名刺から分かる範囲で当てはまるものをすべて（数の制限なし）、次の一覧から選んでください：" + INDUSTRIES.concat(customIndustries()).join("、") +
     "。一覧に当てはまるものがない業務がある場合は、その業種を15文字以内の短い言葉で推定して加えてください（例：法面工事、さく井工事、アスベスト調査）。判断できない場合は空の配列にしてください。";
@@ -1284,6 +1311,11 @@ body { overscroll-behavior-x: none; }
     if (!sample) return;
     const info = { 会社名: $("company").value, 部署: $("department").value, 役職: $("title").value, Webサイト: $("url").value, 住所: $("address").value, メモ: $("memo").value };
     if (!info.会社名.trim()) { indHint("会社名を入れてから推定してください"); return; }
+    const sc = sameCompanyInds(info.会社名, editingId);
+    if (sc.list.length && !sc.list.every(v => selInds.has(v))) {
+      applyIndustries(sc.list, `同じ会社の登録済みの名刺（${sc.n}枚）の業種を選びました。名刺の内容から推定するには、もう一度押してください`);
+      return;
+    }
     $("indGuess").disabled = true; indHint("業種を推定しています…");
     try {
       const r = await sample.json("次の名刺の情報から、この会社の業種を推定してください。" + industryRule() +
@@ -2389,7 +2421,7 @@ body { overscroll-behavior-x: none; }
         if (k === "zip") v = normZip(v);
         if (v && !$(k).value.trim()) { $(k).value = v; n++; }
       });
-      if (!selInds.size && applyIndustries(r && r.industries, "業種を名刺の内容から推定しました（違うものは押して外せます）")) n++;
+      if (!selInds.size && (applySameCompany() || applyIndustries(r && r.industries, "業種を名刺の内容から推定しました（違うものは押して外せます）"))) n++;
       // 横倒し・上下逆の写真は、正しい向きに回して画像欄に入れ直す
       let turned = 0;
       if (assets && r && Array.isArray(r.rotation)) {
@@ -2520,9 +2552,10 @@ body { overscroll-behavior-x: none; }
     const nz = (v) => String(v || "").replace(/[\s　]/g, "");
     const keyOf = (d) => d.email ? "m:" + d.email.toLowerCase() + "|" + nz(d.name) : "n:" + nz(d.company) + "|" + nz(d.name);
     const existing = new Set(cards.map(c => keyOf({ email: c.email || "", company: c.company || "", name: c.name || "" })));
-    let added = 0, skipped = 0;
+    let added = 0, skipped = 0, filled = 0;
     const total = rows.length - 1;
     setStatus(`${kind}を取り込んでいます… 0 / ${total}`);
+    const recs = [];
     for (let i = 1; i < rows.length; i++) {
       const d = { company:"",department:"",title:"",name:"",kana:"",email:"",phone:"",mobile:"",fax:"",zip:"",address:"",url:"",metAt:"",memo:"",owner:"",rank:"",industries:[],tags:[] };
       let last = "", first = "";
@@ -2545,16 +2578,28 @@ body { overscroll-behavior-x: none; }
       d.rank = normRank(d.rank);
       d.metAt = normDate(d.metAt);
       if (!d.company && !d.name) { skipped++; continue; }
+      recs.push({ i, d });
+    }
+    const impInds = new Map();
+    recs.forEach(({ d }) => { const k = companyKey(d.company); if (k && d.industries.length && !impInds.has(k)) impInds.set(k, d.industries); });
+    const fromSame = new Set();
+    recs.forEach(({ d }) => {
+      if (d.industries.length) return;
+      const k = companyKey(d.company);
+      const v = (k && impInds.get(k)) || sameCompanyInds(d.company).list;
+      if (v.length) { d.industries = v.slice(); fromSame.add(d); }
+    });
+    for (const { i, d } of recs) {
       const key = keyOf(d);
       if (existing.has(key)) { skipped++; continue; }
       const now = Date.now();
       Object.assign(d, { createdAt: now, createdBy: myId || "", updatedAt: now, updatedBy: myId || "" });
-      try { await db.collection("cards").add(d); added++; existing.add(key); }
+      try { await db.collection("cards").add(d); added++; existing.add(key); if (fromSame.has(d)) filled++; }
       catch (err) { toast(writeErr(err)); break; }
       if (i % 10 === 0) setStatus(`${kind}を取り込んでいます… ${i} / ${total}`);
     }
     setStatus("");
-    toast(`${added} 件を取り込みました` + (skipped ? `（重複・空行 ${skipped} 件はスキップ）` : ""));
+    toast(`${added} 件を取り込みました` + (filled ? `（うち ${filled} 件は同じ会社の業種を入れました）` : "") + (skipped ? `（重複・空行 ${skipped} 件はスキップ）` : ""));
     render();
   }
   // ---------- events ----------
@@ -2578,7 +2623,30 @@ body { overscroll-behavior-x: none; }
           <button class="btn" type="button" data-del-no="1" ${deleting ? "disabled" : ""}>やめる</button></div>` : ""}
       </li>`).join("") : `<li class="empty-row">追加された業種はまだありません</li>`;
   }
-  function openSettings() { askDel = ""; renderSettings(); renderDbxSettings(); $("scrim").hidden = false; $("settings").hidden = false; setTimeout(() => $("settingsClose").focus(), 30); }
+  // 業種が空で、同じ会社のほかの名刺に業種がある名刺
+  const fillTargets = () => cards.filter(c => !indsOf(c).length).map(c => ({ c, list: sameCompanyInds(c.company, c.id).list })).filter(t => t.list.length);
+  let filling = false;
+  function renderFillInds() {
+    const t = fillTargets();
+    $("fillIndNote").textContent = filling ? "業種を入れています…" : t.length
+      ? `業種が未設定の名刺のうち ${t.length} 枚は、同じ会社のほかの名刺に業種が入っています。押すと、その会社の業種を入れます。`
+      : "業種が未設定で、同じ会社のほかの名刺に業種が入っている名刺はありません。";
+    $("fillIndBtn").hidden = !t.length || !canWrite; $("fillIndBtn").disabled = filling;
+    $("fillIndBtn").textContent = `${t.length}枚に同じ会社の業種を入れる`;
+  }
+  $("fillIndBtn").onclick = async () => {
+    const t = fillTargets();
+    if (!t.length || filling || !db || !canWrite) return;
+    if (!confirm(`${t.length}枚の名刺に、同じ会社の名刺と同じ業種を入れます。よろしいですか？`)) return;
+    filling = true; renderFillInds();
+    let done = 0;
+    try {
+      for (const { c, list } of t) { await db.collection("cards").doc(c.id).update({ industries: list, industry: "" }); done++; }
+      toast(`${done}枚の名刺に業種を入れました`);
+    } catch (err) { toast(`途中で止まりました（${done}/${t.length}枚）：` + writeErr(err)); }
+    finally { filling = false; renderFillInds(); }
+  };
+  function openSettings() { askDel = ""; renderSettings(); renderFillInds(); renderDbxSettings(); $("scrim").hidden = false; $("settings").hidden = false; setTimeout(() => $("settingsClose").focus(), 30); }
   function closeSettings() { if (deleting) return; $("settings").hidden = true; $("scrim").hidden = true; }
   async function deleteIndustry(name) {
     if (!db || !canWrite) return;
@@ -2687,6 +2755,7 @@ body { overscroll-behavior-x: none; }
   // Enter で保存されたり追加されたりしないようにする（追加は「追加」ボタンだけ）
   $("industryOther").addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
   $("indGuess").onclick = guessIndustry;
+  $("company").addEventListener("change", applySameCompany);
   $("email").addEventListener("input", checkDup);
   $("zip").addEventListener("input", onZipInput);
   $("zip").addEventListener("blur", () => { const v = normZip($("zip").value); if (v !== $("zip").value) $("zip").value = v; });
