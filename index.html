@@ -606,6 +606,12 @@ body { overscroll-behavior-x: none; }
 .camv-shutter:active:not(:disabled) { transform: scale(.94); }
 .camv.flash .camv-stage::after { content: ""; position: absolute; inset: 0; background: #fff; animation: camflash .25s ease-out forwards; }
 @keyframes camflash { from { opacity: .85; } to { opacity: 0; } }
+/* 画像欄を押した時（スマホ）：枠付きカメラか、写真・ファイルかを選ぶ */
+.picksheet { position: fixed; inset: 0; z-index: 55; background: rgba(10,14,22,.5); display: grid; align-items: end; }
+.picksheet[hidden] { display: none; }
+.picksheet-box { background: var(--paper); border-radius: 14px 14px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 10px; }
+.picksheet-box p { margin: 0 0 2px; font-weight: 700; color: var(--ink); text-align: center; }
+.picksheet-box .btn { justify-content: center; padding-block: 14px; font-size: 16px; }
 /* ---- Dropbox 版：接続・同期の表示、設定の保存先・自動読み取り ---- */
 .syncst { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
 .syncst::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #2b8a3e; flex: none; }
@@ -944,6 +950,14 @@ body { overscroll-behavior-x: none; }
 <div class="lightbox" id="lightbox" hidden role="dialog" aria-label="名刺の画像"><img id="lightImg" alt=""><span>クリックで閉じる</span></div>
 
 <div class="toast" id="toast" hidden></div>
+<div class="picksheet" id="pickSheet" hidden role="dialog" aria-label="画像の入れ方">
+  <div class="picksheet-box">
+    <p id="pickTitle">名刺の画像</p>
+    <button type="button" class="btn primary" id="pickCam">カメラで撮る（枠が出ます）</button>
+    <button type="button" class="btn" id="pickFile">写真・ファイルから選ぶ</button>
+    <button type="button" class="btn" id="pickCancel">やめる</button>
+  </div>
+</div>
 <div class="camv" id="camView" hidden role="dialog" aria-label="名刺の撮影">
   <div class="camv-stage" id="camStage">
     <video id="camVideo" playsinline muted autoplay></video>
@@ -1684,7 +1698,12 @@ body { overscroll-behavior-x: none; }
   let pickSide = "front";
   $("imgFs").addEventListener("click", (e) => {
     const p = e.target.closest("[data-pick]"), c = e.target.closest("[data-clear]"), sw = e.target.closest("[data-swap]");
-    if (p) { pickSide = p.dataset.pick; $("slotFile").click(); }
+    if (p) {
+      pickSide = p.dataset.pick;
+      // スマホ・タブレットでは、枠付きのカメラか写真・ファイルかを選んでもらう
+      if (camAvailable()) { $("pickTitle").textContent = `名刺の${SIDE_LABEL[pickSide]}面の画像`; $("pickSheet").hidden = false; }
+      else $("slotFile").click();
+    }
     if (c) setSlot(c.dataset.clear, null);
     if (sw) { const t = slots.front; slots.front = slots.back; slots.back = t; renderSlots(); }
     const un = e.target.closest("[data-unfix]"), re = e.target.closest("[data-refix]");
@@ -2682,7 +2701,12 @@ body { overscroll-behavior-x: none; }
     $("camStart").hidden = false; $("camNext").hidden = true; $("camThumb").removeAttribute("src");
   }
   // アプリの中のカメラ（名刺の形の枠を重ねる）。使えない端末・許可されない時は、スマホのカメラアプリで撮る
-  let camStream = null, camNativeOnly = false;
+  let camStream = null, camNativeOnly = false, camTarget = "scan";   // scan＝撮って読み取る、slot＝画像欄に入れるだけ
+  const camAvailable = () => !camNativeOnly && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && matchMedia("(max-width: 600px), (pointer: coarse)").matches;
+  $("pickCam").onclick = () => { $("pickSheet").hidden = true; camShoot(pickSide, "slot"); };
+  $("pickFile").onclick = () => { $("pickSheet").hidden = true; $("slotFile").click(); };
+  $("pickCancel").onclick = () => { $("pickSheet").hidden = true; };
+  $("pickSheet").addEventListener("click", (e) => { if (e.target === $("pickSheet")) $("pickSheet").hidden = true; });
   let camPortrait = localStorage.getItem("meishi_cam_portrait") === "1";
   const CARD_RATIO = 91 / 55;   // 名刺（91×55mm）
   function camLayout() {
@@ -2695,10 +2719,12 @@ body { overscroll-behavior-x: none; }
     fr.style.width = Math.round(w) + "px"; fr.style.height = Math.round(h) + "px";
     $("camOrient").textContent = camPortrait ? "横の名刺" : "縦の名刺";
   }
-  async function camShoot(side) {
-    camSide = side;
-    if (camNativeOnly || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { $("camFile").click(); return; }
+  async function camShoot(side, target) {
+    camSide = side; camTarget = target || "scan";
+    const other = () => camTarget === "slot" ? $("slotFile").click() : $("camFile").click();
+    if (camNativeOnly || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { other(); return; }
     $("camMsg").textContent = side === "front" ? "名刺の表を枠に合わせてください" : "名刺の裏を枠に合わせてください";
+    $("camNative").textContent = camTarget === "slot" ? "写真・ファイルから選ぶ" : "スマホのカメラアプリで撮る";
     $("camShutter").disabled = true; $("camWait").hidden = false;
     $("camView").hidden = false; camLayout();
     try {
@@ -2710,9 +2736,8 @@ body { overscroll-behavior-x: none; }
     } catch (e) {
       camClose();
       camNativeOnly = true;   // この画面を開いている間は、次からカメラアプリで撮る
-      toast(e && e.name === "NotAllowedError"
-        ? "カメラの使用が許可されていません。もう一度押すと、スマホのカメラアプリで撮れます"
-        : "カメラを起動できませんでした。もう一度押すと、スマホのカメラアプリで撮れます");
+      const next = camTarget === "slot" ? "写真・ファイルから選べます" : "スマホのカメラアプリで撮れます";
+      toast((e && e.name === "NotAllowedError" ? "カメラの使用が許可されていません。" : "カメラを起動できませんでした。") + "もう一度押すと、" + next);
     }
   }
   function camStop() { if (camStream) camStream.getTracks().forEach(t => t.stop()); camStream = null; }
@@ -2734,11 +2759,13 @@ body { overscroll-behavior-x: none; }
     $("camView").classList.add("flash");
     const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.92));
     setTimeout(camClose, 180);
-    if (blob) camGot(blob); else toast("撮影できませんでした。もう一度お試しください");
+    if (!blob) { toast("撮影できませんでした。もう一度お試しください"); return; }
+    if (camTarget === "slot") setSlot(camSide, await shrink(blob));   // 画像欄に入れるだけ（読み取りはしない）
+    else camGot(blob);
   }
   $("camShutter").onclick = camCapture;
   $("camCancel").onclick = camClose;
-  $("camNative").onclick = () => { camClose(); $("camFile").click(); };
+  $("camNative").onclick = () => { camClose(); if (camTarget === "slot") $("slotFile").click(); else $("camFile").click(); };
   $("camOrient").onclick = () => { camPortrait = !camPortrait; localStorage.setItem("meishi_cam_portrait", camPortrait ? "1" : "0"); camLayout(); };
   window.addEventListener("resize", () => { if (!$("camView").hidden) camLayout(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && camStream) camClose(); });
