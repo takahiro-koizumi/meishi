@@ -1,0 +1,8 @@
+.claude/
+*.log
+.DS_Store
+Thumbs.db
+__pycache__/
+# 設定の手順・作業メモ（公開しない）
+SETUP.md
+CLAUDE.md
