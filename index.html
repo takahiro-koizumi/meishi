@@ -1183,7 +1183,7 @@ body { overscroll-behavior-x: none; }
     renderIndustryFilter();
     const list = filtered();
     $("empty").hidden = cards.length > 0;
-    $("grid").innerHTML = list.map(c => `
+    const htmls = list.map(c => `
       <button class="meishi${STAMP_SVG[c.rank] && c.rank !== "D" ? " has-stamp" : ""}${c.rank === "D" ? " bad" : ""}" type="button" data-id="${esc(c.id)}" data-rank="${esc(c.rank || "")}">
         <div class="ind" data-n="${Math.min(indsOf(c).length, 4)}">${indsOf(c).length ? indsOf(c).map(t => `<span>${esc(t)}</span>`).join("") : `<span class="none">業種 未設定</span>`}</div>
         <div class="cohead"><div>
@@ -1191,7 +1191,11 @@ body { overscroll-behavior-x: none; }
           <div class="dept">${esc(c.title || "")}</div>
         </div></div>${stampHTML(c.rank)}
         <div class="nm"><b>${esc(c.name || "No Name")}</b></div>
-      </button>`).join("");
+      </button>`);
+    $("grid").innerHTML = htmls.join("");
+    const els = [...$("grid").children];
+    els.forEach((el, i) => fitKey.set(el, htmls[i]));
+    reuseFit(els);
     if (cards.length && !list.length) setStatus("条件に合う名刺はありません。検索語やタグを変えてください。");
     else if (cards.length) setStatus(list.length === cards.length ? "" : `${list.length} 枚を表示中`);
     observeFit();
@@ -1228,6 +1232,27 @@ body { overscroll-behavior-x: none; }
     if (dept && dept.textContent) shrinkUntil(dept, FIT_MIN.dept, () => linesOf(dept) > 2);
     const nm = card.querySelector(".nm b");
     if (nm) shrinkUntil(nm, FIT_MIN.nm, () => nm.scrollWidth > nm.clientWidth + 1);
+    const k = fitKey.get(card);
+    if (k) {
+      if (fitCache.size > 5000) fitCache.clear();
+      fitCache.set(k, { w, ind: pills.length ? pills[0].style.fontSize : "", co: co ? co.style.fontSize : "", dept: dept ? dept.style.fontSize : "", nm: nm ? nm.style.fontSize : "" });
+    }
+  }
+  // 合わせた結果を名刺の中身ごとに覚えておき、描き直した時は測らずにそのまま使う
+  const fitCache = new Map(), fitKey = new WeakMap();
+  function reuseFit(els) {
+    if (!els.length || !fitCache.size) return;
+    const ws = els.map(el => el.clientWidth);   // 先に幅をまとめて読む（書いては読むを繰り返さない）
+    els.forEach((el, i) => {
+      const f = fitCache.get(fitKey.get(el));
+      if (!f || !ws[i] || f.w !== ws[i]) return;
+      el.querySelectorAll(".ind span").forEach(sp => sp.style.fontSize = f.ind);
+      const co = el.querySelector(".co"), dept = el.querySelector(".dept"), nm = el.querySelector(".nm b");
+      if (co) co.style.fontSize = f.co;
+      if (dept) dept.style.fontSize = f.dept;
+      if (nm) nm.style.fontSize = f.nm;
+      el.dataset.fitW = ws[i];
+    });
   }
   // 画面に近い名刺から順に調整（全件を一度に測らない）
   let fitObs = null;
@@ -1242,13 +1267,16 @@ body { overscroll-behavior-x: none; }
     clearTimeout(fitTimer);
     fitTimer = setTimeout(() => { if (fitObs) { document.querySelectorAll("#grid .meishi").forEach(el => { fitObs.unobserve(el); fitObs.observe(el); }); } }, 150);
   });
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { document.querySelectorAll("#grid .meishi").forEach(el => delete el.dataset.fitW); observeFit(); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { fitCache.clear(); document.querySelectorAll("#grid .meishi").forEach(el => delete el.dataset.fitW); observeFit(); });
 
   async function refreshProfiles() {
     if (!user || !user.profiles) return;
     const ids = [...new Set(cards.flatMap(c => [c.createdBy, c.updatedBy]).concat(myId).filter(Boolean))];
     if (!ids.length) return;
-    try { profiles = Object.assign({}, profiles, await user.profiles(ids)); render(); } catch {}
+    try {
+      const next = Object.assign({}, profiles, await user.profiles(ids));
+      if (JSON.stringify(next) !== JSON.stringify(profiles)) { profiles = next; render(); }
+    } catch {}
   }
 
   // ---------- sheet ----------
@@ -1435,9 +1463,11 @@ body { overscroll-behavior-x: none; }
     });
   });
 
+  let detailSig = "";   // 詳細に出している名刺の中身（ほかの名刺が変わっただけなら描き直さない）
   function renderDetail() {
     const c = cards.find(x => x.id === editingId);
     if (!c) { closeSheet(); return; }
+    detailSig = JSON.stringify(c);
     const row = (label, val, opts = {}) => {
       const v = String(val || "").trim();
       const body = !v ? `<span class="none">—</span>` :
@@ -3023,7 +3053,10 @@ body { overscroll-behavior-x: none; }
     db.collection("cards").onSnapshot((snap) => {
       cards = snap.docs.map(doc => Object.assign({ id: doc.id }, doc.data()));
       // 詳細を開いている間に誰かが更新・削除したら、表示を追従させる
-      if (!$("sheet").hidden && mode === "view" && editingId) renderDetail();
+      if (!$("sheet").hidden && mode === "view" && editingId) {
+        const c = cards.find(x => x.id === editingId);
+        if (!c || JSON.stringify(c) !== detailSig) renderDetail();
+      }
       if (!$("settings").hidden && !deleting) renderSettings();
       if (!snap.metadata.fromCache) { gotLive = true; clearTimeout(timer); setStatus(""); }
       render();

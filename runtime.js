@@ -430,7 +430,15 @@
           delete: async () => { enqueue({ op: "delete", col, id }); },
         }),
         onSnapshot(cb, onErr) {
-          const fn = (v) => cb(makeSnap(col, v));
+          // 中身が変わっていない時は知らせない（10秒ごとの確認のたびに画面を描き直すと、ちらつくため）。
+          // 最初に Dropbox から取れた時（控え→最新）は、中身が同じでも1回知らせる
+          let last = null;
+          const fn = (v) => {
+            const sig = (live ? "L" : "C") + JSON.stringify(v.cols[col] || {});
+            if (sig === last) return;
+            last = sig;
+            cb(makeSnap(col, v));
+          };
           listeners.data.add(fn);
           if (cached || outbox().length) setTimeout(() => fn(view()), 0);   // 端末の控えを先に出す
           return () => listeners.data.delete(fn);
@@ -474,7 +482,7 @@
     },
   };
   function getBlob(id, force) {
-    if (force) { blobCache.delete(id); const u = urlCache.get(id); if (u) { Promise.resolve(u).then(x => URL.revokeObjectURL(x), () => {}); urlCache.delete(id); } }
+    if (force) { blobCache.delete(id); urlReady.delete(id); const u = urlCache.get(id); if (u) { Promise.resolve(u).then(x => URL.revokeObjectURL(x), () => {}); urlCache.delete(id); } }
     if (!blobCache.has(id)) {
       const p = (async () => {
         if (!pathRoot) await ensureAccount();
@@ -495,12 +503,14 @@
     return p;
   }
   // <img data-blob="画像id"> を見つけたら Dropbox から読み込んで表示する
+  const urlReady = new Map();   // id → 読み込み済みの object URL（描き直しの時、待たずに入れる）
   function hydrate(img, force) {
     const id = img.dataset.blob;
     if (!id) return;
     if (!force && img.dataset.blobDone === id) return;
     img.dataset.blobDone = id;
-    blobURL(id, force).then(u => { if (img.dataset.blob === id) img.src = u; })
+    if (!force && urlReady.has(id)) { img.src = urlReady.get(id); return; }
+    blobURL(id, force).then(u => { urlReady.set(id, u); if (img.dataset.blob === id) img.src = u; })
       .catch(() => { if (img.dataset.blob === id) { delete img.dataset.blobDone; img.dispatchEvent(new Event("error")); } });
   }
   new MutationObserver(ms => {
